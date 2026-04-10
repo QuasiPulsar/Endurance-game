@@ -1,0 +1,176 @@
+
+Automatic stuff for the GameScene
+
+import Player from '../characters/Player.js';
+import Eye from '../characters/Eye.js';
+import Zombie from '../characters/Zombie.js';
+
+export default class GameScene extends Phaser.Scene {
+    constructor() {
+        super('GameScene');
+        this.gameOver = false;
+    }
+
+    preload() {
+        // Background
+        this.load.image('gameBg', 'assets/Background.png');
+
+        // Characters & bullets
+        this.load.image('player', 'assets/Character/PlayerCharacter.png');
+        this.load.image('eye', 'assets/Enemy/Eye.png');
+        this.load.image('zombie', 'assets/Enemy/Zombie.png');
+        this.load.image('bullet', 'assets/Enemy/NewBullet.png');
+        this.load.image('enemybullet', 'assets/Enemy/NewEnemyBullet.png');
+
+        // Audio
+        this.load.audio('gameBgm', 'assets/audio/Game.ogg');
+        this.load.audio('gameOverBgm', 'assets/audio/GameOver.ogg');
+    }
+
+    create() {
+        const { width, height } = this.sys.game.config;
+
+        // Reset gameOver flag
+        this.gameOver = false;
+
+        // Background
+        this.bg = this.add.image(0, 0, 'gameBg').setOrigin(0, 0);
+        const scaleX = width / this.bg.width;
+        const scaleY = height / this.bg.height;
+        const scale = Math.max(scaleX, scaleY);
+        this.bg.setScale(scale);
+
+        // Player
+        this.player = new Player(this, width / 2, height - 100);
+        this.player.health = 5; // Reset health on restart
+
+        // Input
+        this.cursors = this.input.keyboard.createCursorKeys();
+        this.keys = this.input.keyboard.addKeys('W,A,S,D');
+
+        // Groups
+        this.bullets = this.physics.add.group();
+        this.enemies = this.physics.add.group();
+        this.enemyBullets = this.physics.add.group();
+
+        // Collisions
+        this.physics.add.overlap(this.bullets, this.enemies, (b, e) => {
+            b.destroy();
+            e.takeDamage?.(1);
+        });
+
+        this.physics.add.overlap(this.player, this.enemies, (player, enemy) => {
+            this.playerHit();
+            enemy.destroy();
+        });
+
+        this.physics.add.overlap(this.player, this.enemyBullets, (player, bullet) => {
+            bullet.destroy();
+            this.playerHit();
+        });
+
+        // UI
+        this.scoreText = this.add.text(10, 10, 'Time: 0', { fontSize: '20px', fill: '#fff' });
+        this.healthText = this.add.text(10, 40, 'Health: ' + this.player.health, { fontSize: '20px', fill: '#fff' });
+
+        // Time tracking
+        this.startTime = this.time.now;
+
+        // Music
+        if (this.gameMusic) {
+            this.gameMusic.stop();
+            this.gameMusic.destroy();
+        }
+        this.gameMusic = this.sound.add('gameBgm', { loop: true, volume: 0.5 });
+        this.gameMusic.play();
+
+        // Enemy spawn timer
+        if (this.enemySpawnEvent) this.enemySpawnEvent.remove(false);
+        this.enemySpawnEvent = this.time.addEvent({ delay: 1500, callback: this.spawnEnemy, callbackScope: this, loop: true });
+
+        // Pause key
+        this.input.keyboard.on('keydown-ESC', () => {
+            if (this.gameOver) return;
+            this.scene.pause();
+            if (this.gameMusic) this.gameMusic.pause();
+            this.scene.launch('PauseScene');
+        });
+    }
+
+    update(time) {
+        if (this.gameOver) return;
+
+        // Player movement
+        this.player.move(this.cursors, this.keys);
+
+        // Auto-shoot
+        this.player.autoShoot(time, this.bullets, this.enemies);
+
+        // Update score
+        const seconds = Math.floor((time - this.startTime) / 1000);
+        this.scoreText.setText('Time: ' + seconds);
+
+        // Update health
+        this.healthText.setText('Health: ' + this.player.health);
+
+        // Update enemies
+        this.enemies.getChildren().forEach(enemy => {
+            if (enemy.update) enemy.update(time);
+        });
+    }
+
+    spawnEnemy() {
+        if (this.gameOver) return;
+
+        const { width } = this.sys.game.config;
+        const x = Phaser.Math.Between(50, width - 50);
+        const y = 0;
+        const type = Phaser.Math.RND.pick(['eye', 'zombie']);
+
+        const elapsedSeconds = Math.floor((this.time.now - this.startTime) / 1000);
+        const healthMultiplier = 1 + Math.floor(elapsedSeconds / 30);
+
+        let enemy;
+        if (type === 'eye') {
+            enemy = new Eye(this, x, y);
+            enemy.health = 1 * healthMultiplier;
+        } else {
+            enemy = new Zombie(this, x, y);
+            enemy.health = 3 * healthMultiplier;
+        }
+
+        this.enemies.add(enemy);
+    }
+
+    playerHit() {
+        const now = this.time.now;
+        if (this.lastPlayerHit && now - this.lastPlayerHit < 500) return; // invincibility
+        this.lastPlayerHit = now;
+
+        this.player.health -= 1;
+        if (this.player.health <= 0) this.handleGameOver();
+    }
+
+    handleGameOver() {
+        this.gameOver = true;
+
+        // Stop music
+        if (this.gameMusic) {
+            this.gameMusic.stop();
+            this.gameMusic.destroy();
+        }
+
+        // Pause physics & remove timers
+        this.physics.pause();
+        this.time.removeAllEvents();
+
+        // Clear groups
+        this.enemies.clear(true, true);
+        this.bullets.clear(true, true);
+        this.enemyBullets.clear(true, true);
+
+        // Go to GameOverScene
+        const seconds = Math.floor((this.time.now - this.startTime) / 1000);
+        this.scene.start('GameOverScene', { score: seconds });
+    }
+}
